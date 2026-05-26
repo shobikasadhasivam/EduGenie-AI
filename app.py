@@ -6,6 +6,9 @@ import os
 import matplotlib.pyplot as plt
 import speech_recognition as sr
 import pyttsx3
+import threading
+from datetime import date
+import random
 
 # =========================
 # ENV
@@ -58,12 +61,12 @@ st.markdown("""
 background: linear-gradient(90deg,#7F5AF0,#6246EA);
 border-radius:20px;
 margin-bottom:20px;'>
-<h2 style='color:white;'>🚀 AI Learning Platform</h2>
+<h2 style='color:white;'>AI Learning Platform</h2>
 <p style='color:white;'>Roadmaps • Tutor • Voice AI • Gamification • Planner • Games</p>
 </div>
 """, unsafe_allow_html=True)
 
-st.markdown('<p class="main-title">🎓 EduGenie AI</p>', unsafe_allow_html=True)
+st.markdown('<p class="main-title">EduGenie AI</p>', unsafe_allow_html=True)
 
 # =========================
 # INIT
@@ -81,6 +84,8 @@ defaults = {
     "xp": 0,
     "level": 1,
     "badges": [],
+    "streak": 0,
+    "last_action_day": None,
     "student_analysis": None,
     "learning_roadmap": None,
     "learning_resources": None
@@ -91,17 +96,38 @@ for k, v in defaults.items():
         st.session_state[k] = v
 
 # =========================
-# VOICE
+# VOICE SYSTEM (FIXED)
 # =========================
+
+engine = pyttsx3.init()
+voice_running = False
+stop_flag = False
+
 def speak(text):
-    engine = pyttsx3.init()
-    engine.say(text)
-    engine.runAndWait()
+    global voice_running, stop_flag
+    voice_running = True
+    stop_flag = False
+
+    def run_voice():
+        global voice_running
+        engine.say(text)
+        engine.runAndWait()
+        voice_running = False
+
+    threading.Thread(target=run_voice, daemon=True).start()
+
+def stop_voice():
+    global voice_running, stop_flag
+    stop_flag = True
+    try:
+        engine.stop()
+    except:
+        pass
 
 def listen():
     r = sr.Recognizer()
     with sr.Microphone() as source:
-        st.info("🎤 Listening...")
+        st.info("Listening...")
         audio = r.listen(source)
     try:
         return r.recognize_google(audio)
@@ -117,7 +143,17 @@ def add_xp(points):
     if st.session_state.xp >= st.session_state.level * 100:
         st.session_state.xp -= st.session_state.level * 100
         st.session_state.level += 1
-        st.session_state.badges.append(f"🏅 Level {st.session_state.level}")
+        st.session_state.badges.append(f"Level {st.session_state.level}")
+
+def update_streak():
+    today = str(date.today())
+
+    if st.session_state.last_action_day is None:
+        st.session_state.streak = 1
+    elif st.session_state.last_action_day != today:
+        st.session_state.streak += 1
+
+    st.session_state.last_action_day = today
 
 # =========================
 # STEP 1
@@ -153,7 +189,7 @@ elif st.session_state.step == 2:
 # =========================
 elif st.session_state.step == 3:
 
-    st.header("🧠 Generating Plan")
+    st.header("Generating Plan")
 
     if st.session_state.handler is None:
         st.session_state.handler = StudyAssistantHandler(
@@ -192,9 +228,9 @@ elif st.session_state.step == 3:
 # =========================
 elif st.session_state.step == 4:
 
-    st.header("🎯 Dashboard")
+    st.header("Dashboard")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
 
     with col1:
         st.metric("Topic", st.session_state.topic)
@@ -205,19 +241,22 @@ elif st.session_state.step == 4:
     with col3:
         st.metric("XP", st.session_state.xp)
 
+    with col4:
+        st.metric("Streak", st.session_state.streak)
+
     tabs = st.tabs([
         "Roadmap", "Resources", "Tutor", "Voice", "Planner", "Progress", "Games"
     ])
 
-    # ================= ROADMAP =================
+    # ROADMAP
     with tabs[0]:
         st.markdown(st.session_state.learning_roadmap)
 
-    # ================= RESOURCES =================
+    # RESOURCES
     with tabs[1]:
         st.markdown(st.session_state.learning_resources)
 
-    # ================= TUTOR =================
+    # TUTOR
     with tabs[2]:
         for msg in st.session_state.chat_history:
             with st.chat_message(msg["role"]):
@@ -236,13 +275,14 @@ elif st.session_state.step == 4:
             st.session_state.chat_history.append({"role": "assistant", "content": response})
 
             add_xp(10)
+            update_streak()
             st.rerun()
 
-    # ================= VOICE =================
+    # VOICE
     with tabs[3]:
-        st.subheader("🎙️ Voice AI")
+        st.subheader("Voice AI")
 
-        if st.button("🎤 Speak Question"):
+        if st.button("Speak Question"):
             text = listen()
 
             if text:
@@ -252,16 +292,22 @@ elif st.session_state.step == 4:
                 st.write(response)
 
                 speak(response)
+                add_xp(10)
+                update_streak()
 
-    # ================= PLANNER =================
+        if st.button("Stop Voice"):
+            stop_voice()
+
+    # PLANNER
     with tabs[4]:
-        st.subheader("📅 Planner")
+        st.subheader("Planner")
 
         task = st.text_input("New Task")
 
         if st.button("Add Task") and task:
             st.session_state.planner.append({"task": task, "done": False})
             add_xp(5)
+            update_streak()
 
         for i, t in enumerate(st.session_state.planner):
             col1, col2 = st.columns([5, 1])
@@ -276,9 +322,9 @@ elif st.session_state.step == 4:
                     st.session_state.planner.pop(i)
                     st.rerun()
 
-    # ================= PROGRESS =================
+    # PROGRESS
     with tabs[5]:
-        st.subheader("📊 Progress")
+        st.subheader("Progress")
 
         completed = sum(1 for t in st.session_state.planner if t["done"])
         pending = len(st.session_state.planner) - completed
@@ -293,16 +339,13 @@ elif st.session_state.step == 4:
 
         st.write("Badges:", st.session_state.badges)
 
-    # ================= GAMES =================
+    # GAMES
     with tabs[6]:
-        st.subheader("🎮 Learning Games")
+        st.subheader("Learning Games")
 
         game = st.selectbox("Choose Game", ["Quiz Battle", "Memory Game", "Speed Math"])
 
-        # GAME 1
         if game == "Quiz Battle":
-            st.write("🧠 Answer correctly")
-
             q1 = st.text_input("What is JVM?")
             q2 = st.text_input("Python type?")
 
@@ -316,7 +359,6 @@ elif st.session_state.step == 4:
                 st.success(f"Score: {score}/2")
                 add_xp(score * 20)
 
-        # GAME 2
         elif game == "Memory Game":
             word = "inheritance"
             st.info("Remember: inheritance")
@@ -330,10 +372,7 @@ elif st.session_state.step == 4:
                 else:
                     st.error("Wrong")
 
-        # GAME 3
         elif game == "Speed Math":
-            import random
-
             a = random.randint(1, 20)
             b = random.randint(1, 20)
 
@@ -342,15 +381,14 @@ elif st.session_state.step == 4:
 
             if st.button("Check Answer"):
                 if ans and int(ans) == a + b:
-                    st.success("Fast Correct!")
+                    st.success("Correct!")
                     add_xp(25)
                 else:
                     st.error(f"Answer: {a+b}")
 
-    # RESET
     st.divider()
 
-    if st.button("🔄 Restart"):
+    if st.button("Restart"):
         for k in list(st.session_state.keys()):
             del st.session_state[k]
         st.rerun()
